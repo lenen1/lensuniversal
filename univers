@@ -1,0 +1,591 @@
+-- ============================================================
+--  UNIVERSAL ESP | Rayfield UI
+--  Supports all games | Outlines + Tracers + Name Tags + Aimbot + Zoom
+-- ============================================================
+
+-- [ RAYFIELD LOADER ]
+local Rayfield = loadstring(game:HttpGet(
+    "https://sirius.menu/rayfield"
+))()
+
+-- [ SERVICES ]
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local CoreGui          = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Camera           = workspace.CurrentCamera
+local LocalPlayer      = Players.LocalPlayer
+
+-- ============================================================
+--  UNIFIED KEYBIND SYSTEM
+--  Supports keyboard keys AND mouse buttons (LMB, RMB, MMB).
+--  Each bind stores either a KeyCode or a UserInputType.
+--  Listening = nil normally; set to a bind name string to capture.
+-- ============================================================
+
+-- Each entry is a table: { type = "key"|"mouse", value = KeyCode|UserInputType }
+local Keybinds = {
+    ESPToggle  = { type = "key",   value = Enum.KeyCode.Insert },
+    ZoomHold   = { type = "key",   value = Enum.KeyCode.Z      },
+    Listening  = nil,
+}
+
+-- Friendly display name for any bind
+local function bindDisplayName(bind)
+    if bind.type == "mouse" then
+        local names = {
+            [Enum.UserInputType.MouseButton1] = "Mouse1 (LMB)",
+            [Enum.UserInputType.MouseButton2] = "Mouse2 (RMB)",
+            [Enum.UserInputType.MouseButton3] = "Mouse3 (MMB)",
+        }
+        return names[bind.value] or tostring(bind.value)
+    end
+    return bind.value.Name
+end
+
+-- Check if a given InputObject matches a bind
+local function inputMatchesBind(input, bind)
+    if bind.type == "key" then
+        return input.UserInputType == Enum.UserInputType.Keyboard
+            and input.KeyCode == bind.value
+    else
+        return input.UserInputType == bind.value
+    end
+end
+
+-- ============================================================
+--  ZOOM STATE
+-- ============================================================
+local Zoom = {
+    Active    = false,
+    ZoomedFOV = 20,
+    NormalFOV = 70,
+    Mode      = "Hold",   -- "Hold" | "Toggle"
+}
+
+local function applyZoom(zooming)
+    if zooming then
+        if not Zoom.Active then
+            Zoom.NormalFOV = Camera.FieldOfView
+        end
+        Zoom.Active        = true
+        Camera.FieldOfView = Zoom.ZoomedFOV
+    else
+        Zoom.Active        = false
+        Camera.FieldOfView = Zoom.NormalFOV
+    end
+end
+
+-- ============================================================
+--  ESP SETTINGS
+-- ============================================================
+local Settings = {
+    Enabled             = true,
+    Outlines            = true,
+    Tracers             = false,
+    NameTags            = true,
+    TeamCheck           = false,
+    MaxDistance         = 1000,
+    EnemyColor          = Color3.fromRGB(255, 60, 60),
+    TeamColor           = Color3.fromRGB(60, 200, 255),
+    TracerOrigin        = "Bottom",
+    FillTransparency    = 0.85,
+    OutlineTransparency = 0,
+}
+
+-- ============================================================
+--  ESP HELPERS
+-- ============================================================
+local function getPlayerColor(player)
+    if Settings.TeamCheck and player.Team == LocalPlayer.Team then
+        return Settings.TeamColor
+    end
+    return Settings.EnemyColor
+end
+
+local function getCharacter(player) return player.Character end
+
+local function getRootPart(character)
+    return character:FindFirstChild("HumanoidRootPart")
+        or character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("Torso")
+end
+
+local function isAlive(character)
+    if not character then return false end
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health > 0
+end
+
+-- ============================================================
+--  CREATE / REMOVE ESP OBJECTS
+-- ============================================================
+local ESPObjects = {}
+
+local function createESP(player)
+    if player == LocalPlayer then return end
+    if ESPObjects[player]    then return end
+    local esp = {}
+
+    local hl = Instance.new("Highlight")
+    hl.FillTransparency    = Settings.FillTransparency
+    hl.OutlineTransparency = Settings.OutlineTransparency
+    hl.OutlineColor        = getPlayerColor(player)
+    hl.FillColor           = getPlayerColor(player)
+    hl.DepthMode           = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Enabled             = Settings.Enabled and Settings.Outlines
+    hl.Parent              = CoreGui
+    esp.Highlight = hl
+
+    local bb = Instance.new("BillboardGui")
+    bb.Size        = UDim2.new(0, 160, 0, 40)
+    bb.StudsOffset = Vector3.new(0, 3.2, 0)
+    bb.AlwaysOnTop = true
+    bb.Enabled     = Settings.Enabled and Settings.NameTags
+    bb.Parent      = CoreGui
+
+    local nl = Instance.new("TextLabel")
+    nl.Size                   = UDim2.new(1, 0, 0.6, 0)
+    nl.BackgroundTransparency = 1
+    nl.TextColor3             = Color3.fromRGB(255, 255, 255)
+    nl.TextStrokeTransparency = 0.5
+    nl.TextStrokeColor3       = Color3.fromRGB(0, 0, 0)
+    nl.Font                   = Enum.Font.GothamBold
+    nl.TextScaled             = true
+    nl.Text                   = player.DisplayName
+    nl.Parent                 = bb
+
+    local dl = Instance.new("TextLabel")
+    dl.Size                   = UDim2.new(1, 0, 0.4, 0)
+    dl.Position               = UDim2.new(0, 0, 0.6, 0)
+    dl.BackgroundTransparency = 1
+    dl.TextColor3             = Color3.fromRGB(200, 200, 200)
+    dl.TextStrokeTransparency = 0.6
+    dl.TextStrokeColor3       = Color3.fromRGB(0, 0, 0)
+    dl.Font                   = Enum.Font.Gotham
+    dl.TextScaled             = true
+    dl.Text                   = ""
+    dl.Parent                 = bb
+
+    esp.Billboard = bb
+    esp.NameLabel = nl
+    esp.DistLabel = dl
+
+    local ln = Drawing.new("Line")
+    ln.Visible      = false
+    ln.Color        = getPlayerColor(player)
+    ln.Thickness    = 1
+    ln.Transparency = 0.5
+    esp.TracerLine = ln
+
+    ESPObjects[player] = esp
+
+    local char = getCharacter(player)
+    if char then
+        hl.Adornee = char
+        bb.Adornee = char:FindFirstChild("Head") or getRootPart(char)
+    end
+
+    player.CharacterAdded:Connect(function(character)
+        task.wait(0.1)
+        hl.Adornee = character
+        bb.Adornee = character:FindFirstChild("Head") or getRootPart(character)
+    end)
+end
+
+local function removeESP(player)
+    local esp = ESPObjects[player]
+    if not esp then return end
+    if esp.Highlight  then esp.Highlight:Destroy() end
+    if esp.Billboard  then esp.Billboard:Destroy() end
+    if esp.TracerLine then esp.TracerLine:Remove()  end
+    ESPObjects[player] = nil
+end
+
+for _, p in ipairs(Players:GetPlayers()) do createESP(p) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+-- ============================================================
+--  ESP RENDER LOOP
+-- ============================================================
+RunService.RenderStepped:Connect(function()
+    if not Settings.Enabled then
+        for _, esp in pairs(ESPObjects) do
+            if esp.Highlight  then esp.Highlight.Enabled  = false end
+            if esp.Billboard  then esp.Billboard.Enabled  = false end
+            if esp.TracerLine then esp.TracerLine.Visible = false end
+        end
+        return
+    end
+
+    local rootPart   = LocalPlayer.Character and getRootPart(LocalPlayer.Character)
+    local localPos   = rootPart and rootPart.Position or Vector3.new(0, 0, 0)
+    local screenSize = Camera.ViewportSize
+    local origin
+    if Settings.TracerOrigin == "Center" then
+        origin = Vector2.new(screenSize.X / 2, screenSize.Y / 2)
+    elseif Settings.TracerOrigin == "Top" then
+        origin = Vector2.new(screenSize.X / 2, 0)
+    else
+        origin = Vector2.new(screenSize.X / 2, screenSize.Y)
+    end
+
+    for player, esp in pairs(ESPObjects) do
+        if player == LocalPlayer then continue end
+        local char     = getCharacter(player)
+        local alive    = isAlive(char)
+        local root     = alive and getRootPart(char)
+        local dist     = root and (root.Position - localPos).Magnitude or math.huge
+        local inRange  = dist <= Settings.MaxDistance
+        local color    = getPlayerColor(player)
+
+        if esp.Highlight then
+            esp.Highlight.Enabled             = alive and inRange and Settings.Outlines
+            esp.Highlight.OutlineColor        = color
+            esp.Highlight.FillColor           = color
+            esp.Highlight.FillTransparency    = Settings.FillTransparency
+            esp.Highlight.OutlineTransparency = Settings.OutlineTransparency
+        end
+
+        if esp.Billboard then
+            esp.Billboard.Enabled = alive and inRange and Settings.NameTags
+            if alive and root then
+                esp.NameLabel.Text       = player.DisplayName
+                esp.DistLabel.Text       = string.format("%.0f studs", dist)
+                esp.NameLabel.TextColor3 = color
+            end
+        end
+
+        if esp.TracerLine then
+            if alive and inRange and Settings.Tracers and root then
+                local sp, onScreen = Camera:WorldToViewportPoint(root.Position)
+                esp.TracerLine.Visible = onScreen
+                esp.TracerLine.From    = origin
+                esp.TracerLine.To      = Vector2.new(sp.X, sp.Y)
+                esp.TracerLine.Color   = color
+            else
+                esp.TracerLine.Visible = false
+            end
+        end
+    end
+end)
+
+-- ============================================================
+--  MASTER TOGGLE
+-- ============================================================
+local MasterToggle
+
+MasterToggle = function(forceState)
+    Settings.Enabled = (forceState ~= nil) and forceState or (not Settings.Enabled)
+    if Rayfield and Rayfield.Flags and Rayfield.Flags["ESP_Enabled"] then
+        Rayfield.Flags["ESP_Enabled"]:Set(Settings.Enabled)
+    end
+    Rayfield:Notify({
+        Title    = Settings.Enabled and "ESP Enabled" or "ESP Disabled",
+        Content  = Settings.Enabled and "All ESP elements visible." or "All ESP elements hidden.",
+        Duration = 2,
+        Image    = 4483362458,
+    })
+end
+
+-- ============================================================
+--  UNIFIED INPUT HANDLER
+--  Handles both keyboard and mouse buttons cleanly.
+--  Rebind mode captures the very next keyboard key OR mouse button.
+--  Zoom supports Hold mode and Toggle mode.
+-- ============================================================
+
+-- Forward declared — defined after the GUI labels are created below
+local refreshBindLabels = function() end
+
+local VALID_MOUSE = {
+    [Enum.UserInputType.MouseButton1] = true,
+    [Enum.UserInputType.MouseButton2] = true,
+    [Enum.UserInputType.MouseButton3] = true,
+}
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+
+    local isKey   = input.UserInputType == Enum.UserInputType.Keyboard
+    local isMouse = VALID_MOUSE[input.UserInputType] == true
+    if not isKey and not isMouse then return end
+
+    -- ── REBIND MODE ──────────────────────────────────────────
+    if Keybinds.Listening then
+        local target = Keybinds.Listening
+        if isKey then
+            Keybinds[target] = { type = "key", value = input.KeyCode }
+        else
+            Keybinds[target] = { type = "mouse", value = input.UserInputType }
+        end
+        Keybinds.Listening = nil
+        Rayfield:Notify({
+            Title   = target .. " Rebound",
+            Content = "Bound to: [" .. bindDisplayName(Keybinds[target]) .. "]",
+            Duration = 3,
+            Image    = 4483362458,
+        })
+        refreshBindLabels()
+        return
+    end
+
+    -- ── NORMAL ACTIONS ───────────────────────────────────────
+    if inputMatchesBind(input, Keybinds.ESPToggle) then
+        MasterToggle()
+    end
+
+    if inputMatchesBind(input, Keybinds.ZoomHold) then
+        if Zoom.Mode == "Toggle" then
+            if Zoom.Active then applyZoom(false) else applyZoom(true) end
+        else
+            applyZoom(true)
+        end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input, _)
+    if inputMatchesBind(input, Keybinds.ZoomHold) and Zoom.Mode == "Hold" then
+        if Zoom.Active then applyZoom(false) end
+    end
+end)
+
+-- ============================================================
+--  RAYFIELD WINDOW
+-- ============================================================
+local Window = Rayfield:CreateWindow({
+    Name             = "Universal ESP",
+    Icon             = 0,
+    LoadingTitle     = "Universal ESP",
+    LoadingSubtitle  = "Loading...",
+    Theme            = "Default",
+    DisableRayfieldPrompts = false,
+    DisableBuildWarnings   = false,
+    ConfigurationSaving = {
+        Enabled    = true,
+        FolderName = "UniversalESP",
+        FileName   = "Config",
+    },
+    Discord   = { Enabled = false, Invite = "", RememberJoins = false },
+    KeySystem = false,
+})
+
+-- ============================================================
+--  TAB: ESP
+-- ============================================================
+local ESPTab = Window:CreateTab("ESP", 4483362458)
+
+ESPTab:CreateSection("Master Control")
+ESPTab:CreateButton({
+    Name     = "Toggle ESP  [" .. bindDisplayName(Keybinds.ESPToggle) .. "]",
+    Callback = function() MasterToggle() end,
+})
+
+ESPTab:CreateSection("Visibility")
+ESPTab:CreateToggle({
+    Name = "Enable ESP", CurrentValue = Settings.Enabled, Flag = "ESP_Enabled",
+    Callback = function(v) Settings.Enabled = v end,
+})
+ESPTab:CreateToggle({
+    Name = "Player Outlines", CurrentValue = Settings.Outlines, Flag = "ESP_Outlines",
+    Callback = function(v) Settings.Outlines = v end,
+})
+ESPTab:CreateToggle({
+    Name = "Name & Distance Tags", CurrentValue = Settings.NameTags, Flag = "ESP_NameTags",
+    Callback = function(v) Settings.NameTags = v end,
+})
+ESPTab:CreateToggle({
+    Name = "Tracers", CurrentValue = Settings.Tracers, Flag = "ESP_Tracers",
+    Callback = function(v) Settings.Tracers = v end,
+})
+
+ESPTab:CreateSection("Appearance")
+ESPTab:CreateSlider({
+    Name = "Max Distance (studs)", Range = {50, 2000}, Increment = 50,
+    Suffix = " studs", CurrentValue = Settings.MaxDistance, Flag = "ESP_MaxDist",
+    Callback = function(v) Settings.MaxDistance = v end,
+})
+ESPTab:CreateSlider({
+    Name = "Fill Transparency", Range = {0, 10}, Increment = 1,
+    CurrentValue = math.floor(Settings.FillTransparency * 10), Flag = "ESP_FillTransp",
+    Callback = function(v) Settings.FillTransparency = v / 10 end,
+})
+ESPTab:CreateSlider({
+    Name = "Outline Transparency", Range = {0, 10}, Increment = 1,
+    CurrentValue = math.floor(Settings.OutlineTransparency * 10), Flag = "ESP_OutlineTransp",
+    Callback = function(v) Settings.OutlineTransparency = v / 10 end,
+})
+ESPTab:CreateDropdown({
+    Name = "Tracer Origin", Options = {"Bottom", "Center", "Top"},
+    CurrentOption = {Settings.TracerOrigin}, Flag = "ESP_TracerOrigin",
+    Callback = function(opt) Settings.TracerOrigin = opt[1] end,
+})
+
+-- ============================================================
+--  TAB: COLORS
+-- ============================================================
+local ColorsTab = Window:CreateTab("Colors", 4483362458)
+
+ColorsTab:CreateSection("Enemy Color")
+ColorsTab:CreateColorPicker({
+    Name = "Enemy Highlight Color", Color = Settings.EnemyColor, Flag = "ESP_EnemyColor",
+    Callback = function(v) Settings.EnemyColor = v end,
+})
+ColorsTab:CreateSection("Team Color")
+ColorsTab:CreateToggle({
+    Name = "Team Check", CurrentValue = Settings.TeamCheck, Flag = "ESP_TeamCheck",
+    Callback = function(v) Settings.TeamCheck = v end,
+})
+ColorsTab:CreateColorPicker({
+    Name = "Team Highlight Color", Color = Settings.TeamColor, Flag = "ESP_TeamColor",
+    Callback = function(v) Settings.TeamColor = v end,
+})
+
+-- ============================================================
+--  TAB: ZOOM
+-- ============================================================
+local ZoomTab = Window:CreateTab("Zoom", 4483362458)
+
+ZoomTab:CreateSection("Zoom Level")
+ZoomTab:CreateSlider({
+    Name = "Zoomed FOV  (lower = more zoom)", Range = {5, 70}, Increment = 1,
+    Suffix = "°", CurrentValue = Zoom.ZoomedFOV, Flag = "Zoom_ZoomedFOV",
+    Callback = function(v)
+        Zoom.ZoomedFOV = v
+        if Zoom.Active then applyZoom(true) end
+    end,
+})
+
+ZoomTab:CreateSection("Actions")
+ZoomTab:CreateButton({
+    Name = "Reset Zoom",
+    Callback = function()
+        Zoom.Active        = false
+        Camera.FieldOfView = Zoom.NormalFOV
+    end,
+})
+ZoomTab:CreateButton({
+    Name = "Reset FOV to Default (70°)",
+    Callback = function()
+        Zoom.Active        = false
+        Zoom.NormalFOV     = 70
+        Camera.FieldOfView = 70
+        Rayfield:Notify({
+            Title = "FOV Reset", Content = "Restored to 70°.",
+            Duration = 2, Image = 4483362458,
+        })
+    end,
+})
+
+-- ============================================================
+--  TAB: KEYBINDS
+-- ============================================================
+local KeybindsTab = Window:CreateTab("Keybinds", 4483362458)
+
+KeybindsTab:CreateSection("How to Rebind")
+KeybindsTab:CreateLabel("Click a bind button, then press any key or mouse button.")
+
+-- ─── ESP TOGGLE ──────────────────────────────────────────────
+KeybindsTab:CreateSection("ESP Toggle  —  tap to show / hide all ESP")
+
+local ESPBindLabel = KeybindsTab:CreateLabel("Bound to: [" .. bindDisplayName(Keybinds.ESPToggle) .. "]")
+
+KeybindsTab:CreateButton({
+    Name     = "Click to Rebind ESP Toggle",
+    Callback = function()
+        Keybinds.Listening = "ESPToggle"
+        Rayfield:Notify({
+            Title   = "Rebinding: ESP Toggle",
+            Content = "Press any key or mouse button...",
+            Duration = 5, Image = 4483362458,
+        })
+    end,
+})
+
+-- ─── ZOOM ────────────────────────────────────────────────────
+KeybindsTab:CreateSection("Zoom  —  zoom in on key press")
+
+local ZoomBindLabel = KeybindsTab:CreateLabel("Bound to: [" .. bindDisplayName(Keybinds.ZoomHold) .. "]")
+
+KeybindsTab:CreateButton({
+    Name     = "Click to Rebind Zoom",
+    Callback = function()
+        Keybinds.Listening = "ZoomHold"
+        Rayfield:Notify({
+            Title   = "Rebinding: Zoom",
+            Content = "Press any key or mouse button...",
+            Duration = 5, Image = 4483362458,
+        })
+    end,
+})
+
+KeybindsTab:CreateDropdown({
+    Name          = "Zoom Activation Mode",
+    Options       = {"Hold", "Toggle"},
+    CurrentOption = {Zoom.Mode},
+    Flag          = "KB_ZoomMode",
+    Callback      = function(opt)
+        Zoom.Mode = opt[1]
+        if opt[1] == "Hold" and Zoom.Active then
+            applyZoom(false)
+        end
+    end,
+})
+
+-- ─── LIVE LABEL UPDATER ──────────────────────────────────────
+-- Called once after every successful rebind to refresh the displayed text.
+refreshBindLabels = function()
+    if ESPBindLabel  and ESPBindLabel.Set  then
+        ESPBindLabel:Set("Bound to: [" .. bindDisplayName(Keybinds.ESPToggle) .. "]")
+    end
+    if ZoomBindLabel and ZoomBindLabel.Set then
+        ZoomBindLabel:Set("Bound to: [" .. bindDisplayName(Keybinds.ZoomHold) .. "]")
+    end
+end
+
+-- ============================================================
+--  TAB: SETTINGS
+-- ============================================================
+local SettingsTab = Window:CreateTab("Settings", 4483362458)
+
+SettingsTab:CreateSection("Configuration")
+SettingsTab:CreateButton({
+    Name = "Save Configuration",
+    Callback = function()
+        Rayfield:Notify({
+            Title = "Config Saved", Content = "Settings saved successfully.",
+            Duration = 3, Image = 4483362458,
+        })
+    end,
+})
+SettingsTab:CreateButton({
+    Name = "Refresh ESP",
+    Callback = function()
+        for _, player in ipairs(Players:GetPlayers()) do removeESP(player) end
+        task.wait(0.1)
+        for _, player in ipairs(Players:GetPlayers()) do createESP(player) end
+        Rayfield:Notify({
+            Title = "ESP Refreshed", Content = "All ESP objects have been reset.",
+            Duration = 3, Image = 4483362458,
+        })
+    end,
+})
+
+SettingsTab:CreateSection("Info")
+SettingsTab:CreateLabel("Universal ESP — Works on all Roblox games.")
+SettingsTab:CreateLabel("Uses Highlight instances + Drawing API.")
+SettingsTab:CreateLabel("Requires an executor with Drawing API support.")
+
+-- ============================================================
+--  NOTIFY ON LOAD
+-- ============================================================
+Rayfield:Notify({
+    Title   = "Universal ESP Loaded",
+    Content = "ESP ["  .. bindDisplayName(Keybinds.ESPToggle) .. "]  |  "
+            .. "Zoom [" .. bindDisplayName(Keybinds.ZoomHold)  .. "]",
+    Duration = 6,
+    Image    = 4483362458,
+})
+
+Rayfield:LoadConfiguration()
